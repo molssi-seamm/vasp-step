@@ -95,6 +95,19 @@ class OptimizationParameters(EnergyParameters):  # noqa: E999
                 "change during the optimization."
             ),
         },
+        "atoms to optimize": {
+            "default": "all",
+            "kind": "string",
+            "default_units": "",
+            "enumeration": ("all", "hydrogens", "all but hydrogens"),
+            "format_string": "",
+            "description": "Atoms to optimize:",
+            "help_text": (
+                "The atoms that may move; the others are fixed. Besides the choices "
+                "given, this can be the numbers of the atoms, e.g. '1-4, 8'. The cell "
+                "must be fixed unless all of the atoms are optimized."
+            ),
+        },
         "optimize cell shape": {
             "default": "no",
             "kind": "boolean",

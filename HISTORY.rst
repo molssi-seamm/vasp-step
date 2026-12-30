@@ -1,6 +1,16 @@
 =======
 History
 =======
+2026.12.29 -- Optimizing only some of the atoms
+    * The Optimization step has a new choice, "Atoms to optimize": all (the default),
+      the hydrogens, all but the hydrogens, or the numbers of the atoms, e.g. "1-4, 8".
+      The other atoms and the cell are fixed, and keep exactly the coordinates they had.
+      For example, the hydrogens of a crystal structure from X-ray diffraction can be
+      relaxed with everything else in place.
+    * The maximum and RMS forces reported are then those on the atoms that may move. The
+      saved gradients are still those of all the atoms.
+    * Optimizing the shape or volume of the cell needs all of the atoms.
+
 2026.10.18 -- Internal: read the output files of tasks from disk
     * seamm-exec 2026.10.18 records where each file a task returns is, not its contents,
       since they can be gigabytes. The VASP step reads the files it needs with

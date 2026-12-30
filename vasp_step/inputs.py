@@ -13,6 +13,7 @@ passed in.
 
 from math import ceil as ceiling
 from pathlib import Path
+import re
 
 import molsystem
 
@@ -49,6 +50,65 @@ def atom_order(atomic_numbers):
         to_seamm[new] = original
         offset[atno] += 1
     return to_vasp, to_seamm, count
+
+
+def atoms_to_optimize(selection, atomic_numbers):
+    """Which atoms may move in an optimization.
+
+    Parameters
+    ----------
+    selection : str or [int]
+        "all", "hydrogens", "all but hydrogens", or the numbers of the atoms, from 1,
+        as a list or as text such as "1-4, 8".
+    atomic_numbers : [int]
+
+    Returns
+    -------
+    [bool] or None
+        Whether each atom may move, or None if all of them may.
+    """
+    atnos = list(atomic_numbers)
+    n_atoms = len(atnos)
+
+    if isinstance(selection, str):
+        text = " ".join(selection.lower().split())
+    elif isinstance(selection, int):
+        text = str(selection)
+    else:
+        text = ", ".join(str(i) for i in selection)
+
+    if text == "all":
+        return None
+    elif text == "hydrogens":
+        free = [atno == 1 for atno in atnos]
+    elif text == "all but hydrogens":
+        free = [atno != 1 for atno in atnos]
+    else:
+        free = [False] * n_atoms
+        for item in text.strip("[]() ").replace(",", " ").split():
+            match = re.fullmatch(r"(\d+)(?:-(\d+))?", item)
+            if match is None:
+                raise ValueError(
+                    f"The atoms to optimize, '{selection}', were not understood. Use "
+                    "'all', 'hydrogens', 'all but hydrogens', or the numbers of the "
+                    "atoms such as '1-4, 8'."
+                )
+            first = int(match.group(1))
+            last = first if match.group(2) is None else int(match.group(2))
+            if first < 1 or last > n_atoms or last < first:
+                raise ValueError(
+                    f"'{item}' in the atoms to optimize is not valid: the atoms are "
+                    f"numbered from 1 to {n_atoms}."
+                )
+            for i in range(first - 1, last):
+                free[i] = True
+
+    if not any(free):
+        raise ValueError(
+            f"There are no atoms to optimize: '{selection}' selects none of the "
+            f"{n_atoms} atoms."
+        )
+    return None if all(free) else free
 
 
 def encut_value(value, enmax, context=None):
@@ -280,7 +340,14 @@ def poscar_title(system_name, configuration_name, formula):
 
 
 def poscar_text(
-    title, vectors, atomic_numbers, coordinates, *, cartesian=False, digits=6
+    title,
+    vectors,
+    atomic_numbers,
+    coordinates,
+    *,
+    cartesian=False,
+    digits=6,
+    free=None,
 ):
     """The POSCAR file.
 
@@ -300,6 +367,9 @@ def poscar_text(
         Decimal places of the cell and the coordinates (6 as the substep
         writes; a registered fragment needs ~10 so that its box is an exact
         multiple of the reference grid step).
+    free : [bool]
+        Whether each atom may move, in the caller's atom order: written as selective
+        dynamics. None, the default, lets all of them move.
     """
     width = digits + 6
     lines = [title, "1.0"]
@@ -314,7 +384,12 @@ def poscar_text(
     lines.append(" ".join(f"{el:>3s}" for el in elements))
     lines.append(" ".join(f"{count[atno]:3d}" for atno in unique))
 
+    if free is not None:
+        lines.append("Selective dynamics")
     lines.append("Cartesian" if cartesian else "Direct")
     for i_seamm in to_seamm:
-        lines.append(" ".join(f"{x:{width}.{digits}f}" for x in coordinates[i_seamm]))
+        line = " ".join(f"{x:{width}.{digits}f}" for x in coordinates[i_seamm])
+        if free is not None:
+            line += "  T T T" if free[i_seamm] else "  F F F"
+        lines.append(line)
     return "\n".join(lines)

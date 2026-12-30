@@ -559,6 +559,10 @@ class Energy(seamm.Node):
 
         return dict(full_config.items(executor_type))
 
+    def atoms_to_optimize(self, P, configuration):
+        """Whether each atom may move, in SEAMM's order; None if there is no choice."""
+        return None
+
     def run(self):
         """Run a Energy step.
 
@@ -774,11 +778,19 @@ class Energy(seamm.Node):
                 new[newkey] = item[-1]
         results.update(new)
 
-        # Get the norm and max of forces on the atoms for each iteration
+        # Get the norm and max of forces on the atoms for each iteration. If some atoms
+        # are fixed, only over those that may move: the others keep large forces.
+        free = None
+        if P is not None and starting_configuration is not None:
+            free = self.atoms_to_optimize(P, starting_configuration)
+        if free is not None:
+            free = [free[i] for i in self.to_SEAMM_order]
         results["RMS atom force,iter"] = []
         results["maximum atom force,iter"] = []
         for dE in results["gradients,iter"]:
             dE = np.array(dE)
+            if free is not None:
+                dE = dE[free]
             norm = LA.norm(dE, axis=1)
             rms = np.sqrt(np.sum(norm**2) / len(norm))
             maximum = max(norm)
@@ -1486,11 +1498,15 @@ class Energy(seamm.Node):
             fractionals=True, in_cell=False
         )
         self.atom_order()
+        free = self.atoms_to_optimize(P, configuration)
         return inputs.poscar_text(
             title,
             configuration.cell.vectors(),
             configuration.atoms.atomic_numbers,
             fractionals,
+            # The fixed atoms should be where they are, not rounded
+            digits=6 if free is None else 10,
+            free=free,
         )
 
     def parse_xml(self, data_file):
