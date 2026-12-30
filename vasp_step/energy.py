@@ -411,13 +411,18 @@ class Energy(seamm.Node):
         if not P:
             P = self.parameters.values_to_dict()
 
-        if P["spin polarization"] == "collinear":
-            text = "A non-spin-polarized"
-        elif P["spin polarization"] == "noncollinear":
-            text = "A spin-polarized"
+        spin = P["spin polarization"]
+        if self.is_expr(spin):
+            text = "A calculation using {model} / {submodel}, with the spin"
+            text += " polarization given by {spin polarization}."
         else:
-            text = "A non-collinear magnetic"
-        text += " calculation using {model} / {submodel}."
+            if spin == "collinear":
+                text = "A spin-polarized"
+            elif spin == "noncollinear":
+                text = "A non-collinear magnetic"
+            else:
+                text = "A non-spin-polarized"
+            text += " calculation using {model} / {submodel}."
 
         lasph = P["nonspherical PAW"]
         if isinstance(lasph, str):
@@ -778,6 +783,10 @@ class Energy(seamm.Node):
                 new[newkey] = item[-1]
         results.update(new)
 
+        # The final gradients in SEAMM's order, which is how they are stored. Those of
+        # each iteration stay in VASP's order.
+        results["gradients"] = [results["gradients"][i] for i in self.to_VASP_order]
+
         # Get the norm and max of forces on the atoms for each iteration. If some atoms
         # are fixed, only over those that may move: the others keep large forces.
         free = None
@@ -881,11 +890,32 @@ class Energy(seamm.Node):
         )
 
         if P["save gradients"]:
-            # Store the gradients in the database, reordering back to SEAMM order
+            # Store the gradients with the atoms, and also as a property along with the
+            # energy, so that both are known to be from this model, for example when
+            # writing reference data for machine learning.
             factor = Q_("eV/Å").m_as("kJ/mol/Å")
-            tmp = factor * np.array(results["gradients,iter"][-1])
-            tmp = tmp.tolist()
-            configuration.atoms.gradients = [tmp[i] for i in self.to_VASP_order]
+            tmp = factor * np.array(results["gradients"])
+            configuration.atoms.gradients = tmp.tolist()
+
+            self._store_property(configuration, "energy", results["energy"])
+            self._store_property(configuration, "gradients", results["gradients"])
+
+    def _store_property(self, configuration, key, value):
+        """Store a result as its property, whether or not it was asked for."""
+        metadata = self.metadata["results"][key]
+        name = metadata["property"].format(model=self.model)
+        properties = configuration.properties
+        if properties.exists(name):
+            factor = Q_(metadata["units"]).m_as(properties.units(name))
+            value = (factor * np.array(value)).tolist()
+        else:
+            properties.add(
+                name,
+                "float" if metadata["dimensionality"] == "scalar" else "json",
+                units=metadata["units"],
+                description=f"{metadata['description']} ({self.model})",
+            )
+        properties.put(name, value)
 
     def calculate_enthalpy_of_formation(self, P, data):
         """Calculate the enthalpy of formation from the results of a calculation.

@@ -275,3 +275,76 @@ def test_description(atoms, text):
     node._id = (1, 1)
     node.parameters["atoms to optimize"].value = atoms
     assert text in " ".join(node.description_text().split())
+
+
+def energy_step(system, configuration, **values):
+    """An Energy step as optimization() makes, sharing its stand-ins."""
+    node, _ = optimization(system, configuration, "all")
+    energy = vasp_step.Energy()
+    for key, value in {"k-grid method": "𝚪-point", **values}.items():
+        energy.parameters[key].value = value
+    energy._id = (1, 1)
+    energy._timing_data = None
+    energy.get_system_configuration = node.get_system_configuration
+    energy.parent = node.parent
+    return energy, energy.parameters.current_values_to_dict(context={})
+
+
+FORCES = np.array([[1.0, 2, 3], [-4, 5, 6], [7, -8, 9], [10, 11, -12]])
+
+
+@pytest.mark.parametrize("order", ["same model twice", "once"])
+def test_save_gradients_stores_labels(db, tmp_path, monkeypatch, order):
+    """The energy and gradients of one model, in SEAMM's order of the atoms."""
+    system, start = acid(db)
+    zero = np.zeros((4, 3))
+    for i in range(2 if order == "same model twice" else 1):
+        node, P = energy_step(system, start, **{"save gradients": "yes"})
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        analyze(node, P, start, start, folder, monkeypatch, zero, FORCES)
+
+    model = P["submodel"]
+    reference = start.properties.reference()
+    assert reference["energy"] == f"E#VASP#{model}"
+    assert reference["gradients"] == f"gradients#VASP#{model}"
+    values = start.properties.get("*")
+    assert values[f"E#VASP#{model}"]["value"] == pytest.approx(-10.0)
+    assert np.allclose(values[f"gradients#VASP#{model}"]["value"], -FORCES)
+    atoms = start.atoms.get_gradients(fractionals=False, as_array=True)
+    assert np.allclose(atoms, -FORCES * 96.4853321, rtol=1.0e-6)
+
+    # And in the file, if Read Structure, which this step does not need, is installed
+    extxyz = pytest.importorskip("read_structure_step.formats.extxyz.extxyz")
+    path = tmp_path / "labels.extxyz"
+    extxyz.write_extxyz(path, [start])
+    lines = path.read_text().splitlines()
+    assert "REF_energy=-10.0" in lines[1] and "REF_forces" in lines[1]
+    written = [[float(x) for x in line.split()[4:7]] for line in lines[2:]]
+    assert np.allclose(written, FORCES)
+
+
+def test_chosen_gradients_are_in_seamm_order(db, tmp_path, monkeypatch):
+    """The "gradients" result, which was stored in VASP's order."""
+    system, start = acid(db)
+    node, P = energy_step(system, start)
+    results, _ = analyze(
+        node, P, start, start, tmp_path, monkeypatch, np.zeros((4, 3)), FORCES
+    )
+    assert np.allclose(results["gradients"], -FORCES)
+
+
+@pytest.mark.parametrize(
+    "spin, text",
+    [
+        ("none", "A non-spin-polarized calculation"),
+        ("collinear", "A spin-polarized calculation"),
+        ("noncollinear", "A non-collinear magnetic calculation"),
+        ("$spin", "with the spin polarization given by $spin"),
+    ],
+)
+def test_spin_description(spin, text):
+    node = vasp_step.Energy()
+    node._id = (1, 1)
+    node.parameters["spin polarization"].value = spin
+    assert text in " ".join(node.description_text().split())

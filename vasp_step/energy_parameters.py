@@ -118,7 +118,10 @@ class EnergyParameters(seamm.Parameters):  # noqa: E999
             "enumeration": ("yes", "no"),
             "format_string": "",
             "description": "Save the gradients:",
-            "help_text": "Whether to save the gradients.",
+            "help_text": (
+                "Whether to save the gradients. The energy is saved with them, so that "
+                "the structure can be written as reference data, e.g. in extended XYZ."
+            ),
         },
         # Convergence and precision parameters
         "nelm": {
