@@ -6,6 +6,7 @@ import importlib
 import logging
 import textwrap
 
+import numpy as np
 from tabulate import tabulate
 
 import vasp_step
@@ -13,6 +14,7 @@ import molsystem
 import seamm
 import seamm_util.printing as printing
 from seamm_util.printing import FormattedText as __
+from . import inputs
 
 # In addition to the normal logger, two logger-like printing facilities are
 # defined: "job" and "printer". "job" send output to the main job.out file for
@@ -180,6 +182,18 @@ class Optimization(vasp_step.Energy):
                 text += " will be optimized, but the fractional coordinates of the "
                 text += "atoms will be fixed."
 
+        which = P["atoms to optimize"]
+        if self.is_expr(which):
+            text += " '{atoms to optimize}' will determine which atoms may move."
+        elif which == "hydrogens":
+            text += " Only the hydrogen atoms may move; the other atoms are fixed."
+        elif which == "all but hydrogens":
+            text += " The hydrogen atoms are fixed; all the others may move."
+        elif which != "all":
+            text += (
+                " Only the atoms {atoms to optimize} may move; the others are fixed."
+            )
+
         text += "\n"
         if self.is_expr(method):
             text += "The details of the algorithm used will be established at runtime."
@@ -221,6 +235,89 @@ class Optimization(vasp_step.Energy):
         result += super().description_text(P)
 
         return result
+
+    def atoms_to_optimize(self, P, configuration):
+        """Whether each atom may move, in SEAMM's order; None if all of them may."""
+        if not P["optimize atom positions"]:
+            return None
+        free = inputs.atoms_to_optimize(
+            P["atoms to optimize"], configuration.atoms.atomic_numbers
+        )
+        if free is None:
+            return None
+
+        if P["optimize cell shape"] or P["optimize cell volume"]:
+            raise ValueError(
+                "The cell can only be optimized along with all of the atoms, but the "
+                f"atoms to optimize are '{P['atoms to optimize']}'."
+            )
+
+        # Atoms related by symmetry have to move together.
+        if configuration.symmetry.n_symops > 1:
+            first = {}
+            for i, asymmetric in enumerate(configuration.atom_to_asymmetric_atom):
+                j = first.setdefault(asymmetric, i)
+                if free[i] != free[j]:
+                    raise ValueError(
+                        f"Atoms {j + 1} and {i + 1} are equivalent by symmetry, so "
+                        "either both or neither must be in the atoms to optimize, "
+                        f"'{P['atoms to optimize']}'."
+                    )
+        return free
+
+    def move_atoms(self, free, starting_configuration, configuration, final):
+        """Move only the atoms that were optimized.
+
+        The cell and the other atoms stay exactly as they were. Working with the
+        displacements also keeps each atom in its periodic image, where VASP moves it
+        into the cell.
+
+        Parameters
+        ----------
+        free : [bool]
+            Whether each atom may move, in SEAMM's order.
+        starting_configuration : molsystem._Configuration
+        configuration : molsystem._Configuration
+            The configuration to update, which may be the starting one.
+        final : [[float]]
+            VASP's final fractional coordinates, in SEAMM's order.
+        """
+        atoms = starting_configuration.atoms
+        delta = np.array(final) - atoms.get_coordinates(
+            fractionals=True, in_cell=False, as_array=True
+        )
+        delta -= np.round(delta)
+
+        moved = np.abs(delta).max(axis=1)
+        for i, is_free in enumerate(free):
+            if not is_free and moved[i] > 1.0e-6:
+                raise RuntimeError(
+                    f"Atom {i + 1} was fixed, but VASP moved it by {delta[i]} in "
+                    "fractional coordinates."
+                )
+        delta[~np.array(free)] = 0.0
+
+        xyz = atoms.get_coordinates(
+            fractionals=True, in_cell=False, as_array=True, asymmetric=True
+        )
+        symmetry = starting_configuration.symmetry
+        if symmetry.n_symops > 1:
+            # Average the displacements of the equivalent atoms
+            inverse = symmetry.inverse_operations
+            i = 0
+            for asymmetric, operators in enumerate(symmetry.atom_generators):
+                tmp = []
+                for operator in operators:
+                    tmp.append(
+                        symmetry.vector_x_symop(
+                            delta[i], inverse[operator], translation=False
+                        )
+                    )
+                    i += 1
+                xyz[asymmetric] += np.average(tmp, axis=0)
+        else:
+            xyz += delta
+        configuration.atoms.set_coordinates(xyz, fractionals=True)
 
     def get_keywords(self, P=None):
         """Get the keywords and values for the calculation."""
@@ -343,12 +440,22 @@ class Optimization(vasp_step.Energy):
         table["Value"].append(results["nOptimizationSteps"])
         table["Units"].append("")
 
+        free = self.atoms_to_optimize(P, starting_configuration)
+        if free is not None:
+            table["Property"].append("Optimized atoms")
+            table["Value"].append(f"{sum(free)} of {len(free)}")
+            table["Units"].append("")
+
         # Update the configuration with the final cell and fractionals
         if configuration is not None:
-            configuration.cell.parameters = results["cell,iter"][-1]
             # Reorder the atoms back to SEAMM order
             tmp = results["fractionals,iter"][-1]
-            configuration.atoms.coordinates = [tmp[i] for i in self.to_VASP_order]
+            tmp = [tmp[i] for i in self.to_VASP_order]
+            if free is None:
+                configuration.cell.parameters = results["cell,iter"][-1]
+                configuration.atoms.coordinates = tmp
+            else:
+                self.move_atoms(free, starting_configuration, configuration, tmp)
 
         # Get the change of cell, density & volume for properties
         a0, b0, c0, alpha0, beta0, gamma0 = results["cell,iter"][0]

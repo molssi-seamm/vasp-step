@@ -411,13 +411,18 @@ class Energy(seamm.Node):
         if not P:
             P = self.parameters.values_to_dict()
 
-        if P["spin polarization"] == "collinear":
-            text = "A non-spin-polarized"
-        elif P["spin polarization"] == "noncollinear":
-            text = "A spin-polarized"
+        spin = P["spin polarization"]
+        if self.is_expr(spin):
+            text = "A calculation using {model} / {submodel}, with the spin"
+            text += " polarization given by {spin polarization}."
         else:
-            text = "A non-collinear magnetic"
-        text += " calculation using {model} / {submodel}."
+            if spin == "collinear":
+                text = "A spin-polarized"
+            elif spin == "noncollinear":
+                text = "A non-collinear magnetic"
+            else:
+                text = "A non-spin-polarized"
+            text += " calculation using {model} / {submodel}."
 
         lasph = P["nonspherical PAW"]
         if isinstance(lasph, str):
@@ -558,6 +563,10 @@ class Energy(seamm.Node):
             full_config.read(path)
 
         return dict(full_config.items(executor_type))
+
+    def atoms_to_optimize(self, P, configuration):
+        """Whether each atom may move, in SEAMM's order; None if there is no choice."""
+        return None
 
     def run(self):
         """Run a Energy step.
@@ -774,11 +783,23 @@ class Energy(seamm.Node):
                 new[newkey] = item[-1]
         results.update(new)
 
-        # Get the norm and max of forces on the atoms for each iteration
+        # The final gradients in SEAMM's order, which is how they are stored. Those of
+        # each iteration stay in VASP's order.
+        results["gradients"] = [results["gradients"][i] for i in self.to_VASP_order]
+
+        # Get the norm and max of forces on the atoms for each iteration. If some atoms
+        # are fixed, only over those that may move: the others keep large forces.
+        free = None
+        if P is not None and starting_configuration is not None:
+            free = self.atoms_to_optimize(P, starting_configuration)
+        if free is not None:
+            free = [free[i] for i in self.to_SEAMM_order]
         results["RMS atom force,iter"] = []
         results["maximum atom force,iter"] = []
         for dE in results["gradients,iter"]:
             dE = np.array(dE)
+            if free is not None:
+                dE = dE[free]
             norm = LA.norm(dE, axis=1)
             rms = np.sqrt(np.sum(norm**2) / len(norm))
             maximum = max(norm)
@@ -869,11 +890,32 @@ class Energy(seamm.Node):
         )
 
         if P["save gradients"]:
-            # Store the gradients in the database, reordering back to SEAMM order
+            # Store the gradients with the atoms, and also as a property along with the
+            # energy, so that both are known to be from this model, for example when
+            # writing reference data for machine learning.
             factor = Q_("eV/Å").m_as("kJ/mol/Å")
-            tmp = factor * np.array(results["gradients,iter"][-1])
-            tmp = tmp.tolist()
-            configuration.atoms.gradients = [tmp[i] for i in self.to_VASP_order]
+            tmp = factor * np.array(results["gradients"])
+            configuration.atoms.gradients = tmp.tolist()
+
+            self._store_property(configuration, "energy", results["energy"])
+            self._store_property(configuration, "gradients", results["gradients"])
+
+    def _store_property(self, configuration, key, value):
+        """Store a result as its property, whether or not it was asked for."""
+        metadata = self.metadata["results"][key]
+        name = metadata["property"].format(model=self.model)
+        properties = configuration.properties
+        if properties.exists(name):
+            factor = Q_(metadata["units"]).m_as(properties.units(name))
+            value = (factor * np.array(value)).tolist()
+        else:
+            properties.add(
+                name,
+                "float" if metadata["dimensionality"] == "scalar" else "json",
+                units=metadata["units"],
+                description=f"{metadata['description']} ({self.model})",
+            )
+        properties.put(name, value)
 
     def calculate_enthalpy_of_formation(self, P, data):
         """Calculate the enthalpy of formation from the results of a calculation.
@@ -1486,11 +1528,15 @@ class Energy(seamm.Node):
             fractionals=True, in_cell=False
         )
         self.atom_order()
+        free = self.atoms_to_optimize(P, configuration)
         return inputs.poscar_text(
             title,
             configuration.cell.vectors(),
             configuration.atoms.atomic_numbers,
             fractionals,
+            # The fixed atoms should be where they are, not rounded
+            digits=6 if free is None else 10,
+            free=free,
         )
 
     def parse_xml(self, data_file):

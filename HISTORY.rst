@@ -1,6 +1,26 @@
 =======
 History
 =======
+2026.12.29 -- Optimizing only some of the atoms
+    * The Optimization step has a new choice, "Atoms to optimize": all (the default),
+      the hydrogens, all but the hydrogens, or the numbers of the atoms, e.g. "1-4, 8".
+      The other atoms and the cell are fixed, and keep exactly the coordinates they had.
+      For example, the hydrogens of a crystal structure from X-ray diffraction can be
+      relaxed with everything else in place.
+    * The maximum and RMS forces reported are then those on the atoms that may move. The
+      saved gradients are still those of all the atoms.
+    * Optimizing the shape or volume of the cell needs all of the atoms.
+    * Bugfix: the gradients, if chosen in the results to store as a property or variable
+      or in a table, were in VASP's order of the atoms (heaviest element first) rather
+      than SEAMM's. Forces written from that property, e.g. to an extended XYZ file,
+      were then on the wrong atoms unless the two orders were the same. The gradients
+      from "Save the gradients" were correct.
+    * "Save the gradients" now also stores the energy and gradients as properties of the
+      model, so that Write Structure writes both to extended XYZ files. It wrote the
+      forces but no energy.
+    * The output described calculations without spin polarization as non-collinear, and
+      spin-polarized ones as not polarized. The calculations themselves were correct.
+
 2026.10.18 -- Internal: read the output files of tasks from disk
     * seamm-exec 2026.10.18 records where each file a task returns is, not its contents,
       since they can be gigabytes. The VASP step reads the files it needs with

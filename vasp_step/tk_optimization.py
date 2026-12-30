@@ -118,6 +118,7 @@ class TkOptimization(TkEnergy):
         # Then create the widgets
         for key in (
             "optimize atom positions",
+            "atoms to optimize",
             "optimize cell shape",
             "optimize cell volume",
             "optimization method",
@@ -133,6 +134,7 @@ class TkOptimization(TkEnergy):
             self[key] = P[key].widget(calculation_frame)
 
         for key in (
+            "optimize atom positions",
             "optimize cell shape",
             "optimize cell volume",
             "optimization method",
@@ -213,11 +215,14 @@ class TkOptimization(TkEnergy):
         shape = self["optimize cell shape"].get() == "yes"
         volume = self["optimize cell volume"].get() == "yes"
 
-        keys = [
-            "optimize atom positions",
-            "optimize cell shape",
-            "optimize cell volume",
-        ]
+        # Some of the atoms can only be optimized in a fixed cell
+        keys = ["optimize atom positions"]
+        if self["optimize atom positions"].get() == "no" or shape or volume:
+            self["atoms to optimize"].set("all")
+        else:
+            keys.append("atoms to optimize")
+        keys.append("optimize cell shape")
+        keys.append("optimize cell volume")
         if not shape and not volume:
             keys.append("calculate stress")
         keys.append("save gradients")

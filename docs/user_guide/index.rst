@@ -8,6 +8,7 @@ User Guide
    :maxdepth: 2
    :titlesonly:
 
+   optimization
    model_chemistry
 
 Indices and tables
