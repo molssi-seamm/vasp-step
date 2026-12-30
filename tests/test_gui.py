@@ -3,7 +3,18 @@
 """The Optimization dialog offers the choice of atoms only when it can be used. Skipped
 when no display is available."""
 
+import json
+
 import pytest
+
+# The dialog lists the potentials of the installation, which a test machine lacks
+POTENTIALS = {
+    f"potpaw_{functional}.{version}": {
+        element: {"element": element, "Emax": "400.0"} for element in ("H", "O")
+    }
+    for functional in ("PBE", "LDA")
+    for version in ("54", "64")
+}
 
 
 @pytest.fixture()
@@ -23,8 +34,13 @@ def root():
 
 
 @pytest.fixture()
-def dialog(root):
+def dialog(root, tmp_path, monkeypatch):
     import seamm
+
+    (tmp_path / "index.json").write_text(json.dumps(POTENTIALS))
+    monkeypatch.setattr(
+        "vasp_step.tk_energy.installation_path", lambda *parts: tmp_path
+    )
 
     flowchart = seamm.Flowchart(namespace="org.molssi.seamm", directory=".")
     vasp = flowchart.create_node("VASP")
