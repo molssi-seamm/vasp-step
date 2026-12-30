@@ -142,7 +142,8 @@ def write_output(path, configuration, order, steps, forces):
     xyz = np.array(steps)[:, order, :]
     with h5py.File(path, "w") as hdf5:
         section = hdf5.create_group("intermediate/ion_dynamics")
-        section["energies"] = np.zeros((n, 3)) - 10.0
+        # Free energy, energy without entropy, and energy(sigma->0)
+        section["energies"] = np.array([[-10.0, -9.8, -9.9]] * n)
         section["forces"] = np.array(forces)[:, order, :]
         section["stress"] = np.zeros((n, 3, 3))
         section["position_ions"] = xyz - np.floor(xyz)
@@ -197,6 +198,22 @@ def test_only_the_hydrogens_move(db, tmp_path, monkeypatch, overwrite):
     # The gradients of all the atoms are still there
     assert np.abs(results["gradients"]).max() == pytest.approx(9.0)
     assert "2 of 4" in text
+    # The table says which atoms the forces are for
+    assert "RMS force, atoms that may move" in text
+    assert "Maximum force, atoms that may move" in text
+
+
+def test_all_atoms_move(db, tmp_path, monkeypatch):
+    """The forces are for all the atoms, and the energy is that for sigma -> 0."""
+    system, start = acid(db)
+    node, P = optimization(system, start, "all")
+    step = np.zeros((4, 3))
+    results, text = analyze(
+        node, P, start, start, tmp_path, monkeypatch, step, np.ones((4, 3))
+    )
+    assert "Maximum force" in text and "may move" not in text
+    assert results["energy"] == pytest.approx(-9.9)
+    assert results["Gelec"] == pytest.approx(-10.0)
 
 
 def test_a_fixed_atom_that_moved_is_an_error(db, tmp_path, monkeypatch):
@@ -274,7 +291,13 @@ def test_description(atoms, text):
     node = vasp_step.Optimization()
     node._id = (1, 1)
     node.parameters["atoms to optimize"].value = atoms
-    assert text in " ".join(node.description_text().split())
+    description = " ".join(node.description_text().split())
+    assert text in description
+    assert "the maximum force on an atom that may move is below" in description
+
+    node.parameters["atoms to optimize"].value = "all"
+    description = " ".join(node.description_text().split())
+    assert "the maximum force on an atom is below about" in description
 
 
 def energy_step(system, configuration, **values):
@@ -309,7 +332,7 @@ def test_save_gradients_stores_labels(db, tmp_path, monkeypatch, order):
     assert reference["energy"] == f"E#VASP#{model}"
     assert reference["gradients"] == f"gradients#VASP#{model}"
     values = start.properties.get("*")
-    assert values[f"E#VASP#{model}"]["value"] == pytest.approx(-10.0)
+    assert values[f"E#VASP#{model}"]["value"] == pytest.approx(-9.9)
     assert np.allclose(values[f"gradients#VASP#{model}"]["value"], -FORCES)
     atoms = start.atoms.get_gradients(fractionals=False, as_array=True)
     assert np.allclose(atoms, -FORCES * 96.4853321, rtol=1.0e-6)
@@ -319,7 +342,7 @@ def test_save_gradients_stores_labels(db, tmp_path, monkeypatch, order):
     path = tmp_path / "labels.extxyz"
     extxyz.write_extxyz(path, [start])
     lines = path.read_text().splitlines()
-    assert "REF_energy=-10.0" in lines[1] and "REF_forces" in lines[1]
+    assert "REF_energy=-9.9" in lines[1] and "REF_forces" in lines[1]
     written = [[float(x) for x in line.split()[4:7]] for line in lines[2:]]
     assert np.allclose(written, FORCES)
 
