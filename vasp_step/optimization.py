@@ -137,8 +137,11 @@ class Optimization(vasp_step.Energy):
 
         method = P["optimization method"]
         text = "The structure will be optimized using the {optimization method}"
-        text += " until the maximim force on an atom is below about"
-        text += "  {convergence cutoff} with a limit of {number of steps} steps."
+        text += " until the maximum force on an atom"
+        if P["atoms to optimize"] != "all":
+            text += " that may move"
+        text += " is below about {convergence cutoff} with a limit of"
+        text += " {number of steps} steps."
         tmp = P["optimize atom positions"]
         atoms = tmp == "yes" if isinstance(tmp, str) else tmp
         tmp = P["optimize cell shape"]

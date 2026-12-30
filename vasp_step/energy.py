@@ -832,6 +832,9 @@ class Energy(seamm.Node):
                 "Units": [],
             }
 
+        # Say so if the forces are only those on the atoms that may move
+        which = "" if free is None else ", atoms that may move"
+
         metadata = vasp_step.metadata["results"]
         for key, title in (
             ("DfE0", f"{lDelta}fE{degree_sign}"),
@@ -840,8 +843,8 @@ class Energy(seamm.Node):
             ("Gelec", "Gelec"),
             ("Ecoh", "Ecoh"),
             ("Ecoh/atom", "Ecoh/atom"),
-            ("RMS atom force", "RMS force"),
-            ("maximum atom force", "Maximum force"),
+            ("RMS atom force", f"RMS force{which}"),
+            ("maximum atom force", f"Maximum force{which}"),
             ("P", "P"),
             ("V", "V"),
             ("a", "a"),

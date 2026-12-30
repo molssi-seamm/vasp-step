@@ -1,6 +1,11 @@
 =======
 History
 =======
+2026.12.30 -- Clearer output when only some of the atoms are optimized
+    * The table of results now says that the RMS and maximum forces are those on the
+      atoms that may move, when the others are fixed. The fixed atoms can have much
+      larger forces. The description of the optimization says so as well.
+
 2026.12.29 -- Optimizing only some of the atoms
     * The Optimization step has a new choice, "Atoms to optimize": all (the default),
       the hydrogens, all but the hydrogens, or the numbers of the atoms, e.g. "1-4, 8".
