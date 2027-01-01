@@ -7,7 +7,8 @@ functional). Where the task runs, seamm_exec reads that machine's
 ``<root>/vasp.ini`` ``[local]`` section and calls :func:`resolve`, which puts the
 configured commands into the command; they may themselves use ``{NTASKS}``,
 which the executor then fills in (e.g. ``gamma_code = mpiexec -np {NTASKS}
-vasp_gam``).
+vasp_gam``). Each MPI process is given one thread, unless the task or the command
+says otherwise.
 
 ``dftd4`` is the dftd4 program (conda-forge ``dftd4``, version 4; on
 TinkerCliffs ``/projects/seamm/conda-envs/dftd4/bin/dftd4``).
@@ -16,6 +17,8 @@ Registered as the entry point ``vasp`` in ``org.molssi.seamm.exec.resolvers``.
 """
 
 import shutil
+
+from .outcome import ENVIRONMENT
 
 
 def resolve(config, cmd, env, ce, root):
@@ -72,7 +75,7 @@ def resolve(config, cmd, env, ce, root):
             resolved.append(dftd4)
         else:
             resolved.append(word)
-    return config, resolved, dict(env)
+    return config, resolved, {**ENVIRONMENT, **env}
 
 
 def _available(root):

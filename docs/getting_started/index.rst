@@ -54,4 +54,17 @@ Use ``srun -n {NTASKS}`` or whatever your site uses in place of ``mpiexec -np
 ``vasp_ncl``) are on your ``PATH``, SEAMM fills them in the first time it runs VASP.
 The file itself has comments explaining each option.
 
+SEAMM runs VASP with one thread per MPI process, whatever ``OMP_NUM_THREADS`` is in your
+environment. If your build of VASP uses OpenMP threads, and your job has the cores for
+them, set the number in the command, e.g. ``code = export OMP_NUM_THREADS=2 && mpiexec
+-np {NTASKS} vasp_std``.
+
+If VASP fails
+=============
+If VASP stops before the end of the calculation, the step stops with a message that
+gives the reason if it can tell, e.g. a segmentation fault or running out of memory,
+VASP's exit status, and the last lines of its output. The complete output is in
+``output.txt`` and ``OUTCAR``, and any error output in ``stderr.txt``, in the step's
+directory.
+
 That should be enough to get started. For more detail about the functionality in this plug-in, see the :ref:`User Guide <user-guide>`.
