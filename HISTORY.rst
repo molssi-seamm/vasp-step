@@ -1,6 +1,18 @@
 =======
 History
 =======
+2027.1.1 -- Bugfix: VASP crashed or was very slow in parallel Loops
+    * VASP now always runs with one thread per MPI process. In a parallel Loop each
+      process could start as many threads as the iteration had cores, all on one core,
+      so that VASP crashed or made almost no progress. A command in vasp.ini can still
+      set OMP_NUM_THREADS itself, for a build of VASP that uses threads.
+    * If VASP fails, the step now says so and why, e.g. a segmentation fault, with the
+      exit status and the end of VASP's output. Before, it tried to read the results, and
+      the only message was an error about the HDF5 file, such as "bad object header
+      version number".
+    * Bugfix: a job that was restarted after VASP had finished, but before the step had,
+      stopped with an error about 'input_only'.
+
 2026.12.30 -- Clearer output when only some of the atoms are optimized
     * The table of results now says that the RMS and maximum forces are those on the
       atoms that may move, when the others are fixed. The fixed atoms can have much

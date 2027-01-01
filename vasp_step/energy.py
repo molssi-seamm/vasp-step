@@ -23,6 +23,7 @@ from tabulate import tabulate
 
 import vasp_step  # noqa: E999
 from . import inputs
+from . import outcome
 import molsystem
 import seamm
 import seamm_exec
@@ -275,7 +276,7 @@ def timing_descriptors(files, outcar, configuration=None, model="", potentials="
         d["code_seconds"] = float(m.group(1)) if m else None
         m = re.search(r"Total CPU time used \(sec\):\s*([\d.]+)", outcar)
         d["cpu_seconds"] = float(m.group(1)) if m else None
-        d["terminated_normally"] = "General timing and accounting" in outcar
+        d["terminated_normally"] = outcome.FINISHED_TEXT in outcar
     return d
 
 
@@ -603,6 +604,7 @@ class Energy(seamm.Node):
 
         # Check for successful run, don't rerun
         success_file = directory / "success.dat"
+        input_only = P["input only"]
         if not success_file.exists():
             # Access the options
             options = self.parent.options
@@ -643,7 +645,6 @@ class Energy(seamm.Node):
 
             files = self.get_input(P)
 
-            input_only = P["input only"]
             if input_only:
                 # Just write the input files and stop
                 for filename in files:
@@ -688,12 +689,16 @@ class Energy(seamm.Node):
 
                 self.logger.debug(f"{cmd=}")
 
+                # The OUTCAR of an earlier run must not be taken for that of this one
+                (directory / "OUTCAR").unlink(missing_ok=True)
+
                 t0 = time.time_ns()
                 result = executor.run(
                     ce=ce,
                     cmd=[cmd],
                     config=config,
                     directory=self.directory,
+                    env=dict(outcome.ENVIRONMENT),
                     files=files,
                     return_files=return_files,
                     in_situ=True,
@@ -707,9 +712,16 @@ class Energy(seamm.Node):
                     files, directory, starting_configuration, t, n_threads, result
                 )
 
-                if not result:
-                    self.logger.error("There was an error running VASP")
-                    return None
+                if not outcome.finished(directory):
+                    raise RuntimeError(outcome.failure_message(directory, result))
+                if result and result.get("returncode"):
+                    printer.important(
+                        __(
+                            "Warning: VASP finished the calculation, but then ended "
+                            f"with exit status {result['returncode']}.",
+                            indent=self.indent + 4 * " ",
+                        )
+                    )
 
         if not input_only:
             # Checkout that the main output exists
@@ -1398,7 +1410,7 @@ class Energy(seamm.Node):
                 wall,
                 descriptors,
                 ntasks=n_threads,
-                state="finished" if result else "failed",
+                state="finished" if outcome.finished(directory) else "failed",
                 in_situ=True,
                 **_record_kwargs(),
             )
